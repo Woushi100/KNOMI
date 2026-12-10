@@ -18,6 +18,7 @@ typedef enum {
     LV_MOONRAKER_STATE_BED_HEATING,
     LV_MOONRAKER_STATE_PRINTING,
     LV_MOONRAKER_STATE_HOT,
+    LV_MOONRAKER_STATE_BED_HOT,
     LV_SCREEN_STATE_INIT,
     LV_SCREEN_STATE_IDLE,
     LV_SCREEN_HEATED,
@@ -92,24 +93,35 @@ bool moonraker_bed_is_heating(void) {
     return false;
 }
 
-// ---- "hotend hot" screen ---------------------------------------------------
-// While not printing, any time the nozzle has a target or is still warm, show the
-// "hot" GIF slot with the nozzle temperature on top. Only when a GIF was uploaded
-// to that slot; otherwise the KNOMI behaves exactly as before.
-#define HOT_ON_TEMP  50   // show at or above this (C), or whenever a target is set
-#define HOT_OFF_TEMP 45   // hide again below this with no target (no flicker at 50)
+// ---- "hotend hot" / "bed hot" screens ---------------------------------------
+// While not printing, any time the nozzle (or bed) has a target or is still warm,
+// show its "hot" GIF slot with the live temperature on top. Each screen only runs
+// when a GIF was uploaded to its slot, so one KNOMI can watch the hotend and another
+// the bed. With nothing uploaded the KNOMI behaves exactly as before.
+#define HOT_ON_TEMP      50   // nozzle: show at or above this (C), or whenever a target is set
+#define HOT_OFF_TEMP     45   // nozzle: hide again below this with no target (no flicker)
+#define BED_HOT_ON_TEMP  40   // bed: same idea, lower because a bed is unsafe to touch sooner
+#define BED_HOT_OFF_TEMP 37
 
+static bool warm(bool &state, int16_t actual, int16_t target, int16_t on, int16_t off) {
+    if (target > 0 || actual >= on) state = true;
+    else if (actual < off) state = false;
+    return state;
+}
 static bool nozzle_hot(void) {
     static bool hot = false;
-    const moonraker_data_t &d = moonraker.data;
-    if (d.nozzle_target > 0 || d.nozzle_actual >= HOT_ON_TEMP) hot = true;
-    else if (d.nozzle_actual < HOT_OFF_TEMP) hot = false;
-    return hot;
+    return warm(hot, moonraker.data.nozzle_actual, moonraker.data.nozzle_target, HOT_ON_TEMP, HOT_OFF_TEMP);
+}
+static bool bed_hot(void) {
+    static bool hot = false;
+    return warm(hot, moonraker.data.bed_actual, moonraker.data.bed_target, BED_HOT_ON_TEMP, BED_HOT_OFF_TEMP);
 }
 
 static lv_obj_t * hot_label = NULL;
 static void hot_overlay_update(void) {
-    bool show = lv_screen_state == LV_MOONRAKER_STATE_HOT;
+    bool nozzle = lv_screen_state == LV_MOONRAKER_STATE_HOT;
+    bool bed = lv_screen_state == LV_MOONRAKER_STATE_BED_HOT;
+    bool show = nozzle || bed;
     if (!hot_label) {
         if (!show) return;
         hot_label = lv_label_create(ui_ScreenMainGif);
@@ -129,15 +141,17 @@ static void hot_overlay_update(void) {
     }
     static int16_t last_a = INT16_MIN, last_t = INT16_MIN;
     const moonraker_data_t &d = moonraker.data;
-    if (d.nozzle_actual != last_a || d.nozzle_target != last_t) {
-        last_a = d.nozzle_actual;
-        last_t = d.nozzle_target;
+    int16_t actual = bed ? d.bed_actual : d.nozzle_actual;
+    int16_t target = bed ? d.bed_target : d.nozzle_target;
+    if (actual != last_a || target != last_t) {
+        last_a = actual;
+        last_t = target;
         char buf[24];
-        if (d.nozzle_target > 0) snprintf(buf, sizeof(buf), "%d / %d\xe2\x84\x83", d.nozzle_actual, d.nozzle_target);
-        else snprintf(buf, sizeof(buf), "%d\xe2\x84\x83", d.nozzle_actual);   // heater off, cooling down
+        if (target > 0) snprintf(buf, sizeof(buf), "%d / %d\xe2\x84\x83", actual, target);
+        else snprintf(buf, sizeof(buf), "%d\xe2\x84\x83", actual);   // heater off, cooling down
         lv_label_set_text(hot_label, buf);
         // orange while heated, white while cooling with the heater off
-        lv_obj_set_style_text_color(hot_label, lv_color_hex(d.nozzle_target > 0 ? 0xFF8A1E : 0xFFFFFF),
+        lv_obj_set_style_text_color(hot_label, lv_color_hex(target > 0 ? 0xFF8A1E : 0xFFFFFF),
                                     LV_PART_MAIN | LV_STATE_DEFAULT);
     }
     lv_obj_move_foreground(hot_label);
@@ -204,14 +218,19 @@ static void lv_loop_moonraker_change_screen_inner(void) {
         lv_goto_busy_screen(ui_ScreenPrinting, LV_MOONRAKER_STATE_PAUSED, GIF_NONE);
         return;
     }
-    // hotend hot while not printing: the "hot" GIF with the live temperature.
+    // hotend / bed hot while not printing: its GIF with the live temperature.
     // Not while the print-finished animations are still due (screen_state INIT only).
-    if (!moonraker.data.printing && screen_state == LV_SCREEN_STATE_INIT && nozzle_hot() &&
-        !knomi_gif_coaster_shows(GIF_SLOT_HOT)) {
-        lv_goto_busy_screen(ui_ScreenMainGif, LV_MOONRAKER_STATE_HOT, GIF_SLOT_HOT);
-        // can last hours (idle_timeout keeps it hot): leave the screen swipeable for the menus
-        lv_obj_add_flag(ui_ScreenMainGif, LV_OBJ_FLAG_CLICKABLE);
-        return;
+    // (the hotend wins if both slots have a GIF and both are hot)
+    if (!moonraker.data.printing && screen_state == LV_SCREEN_STATE_INIT) {
+        bool nozzle_on = !knomi_gif_coaster_shows(GIF_SLOT_HOT) && nozzle_hot();
+        bool bed_on = !nozzle_on && !knomi_gif_coaster_shows(GIF_SLOT_BED_HOT) && bed_hot();
+        if (nozzle_on || bed_on) {
+            if (nozzle_on) lv_goto_busy_screen(ui_ScreenMainGif, LV_MOONRAKER_STATE_HOT, GIF_SLOT_HOT);
+            else lv_goto_busy_screen(ui_ScreenMainGif, LV_MOONRAKER_STATE_BED_HOT, GIF_SLOT_BED_HOT);
+            // can last hours (idle_timeout keeps it hot): leave the screen swipeable for the menus
+            lv_obj_add_flag(ui_ScreenMainGif, LV_OBJ_FLAG_CLICKABLE);
+            return;
+        }
     }
     bool nozzle_heating = moonraker_nozzle_is_heating();
     bool bed_heating = moonraker_bed_is_heating();

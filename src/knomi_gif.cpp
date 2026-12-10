@@ -33,6 +33,7 @@ static const gif_slot_def_t slot_def[GIF_SLOT_NUM] = {
     {"print_ok", "Print finished",             NULL},
     {"printed",  "After print finished",       NULL},
     {"hot",      "Hotend hot (any time the nozzle is warm, with its temperature)", NULL},
+    {"bed_hot",  "Bed hot (any time the bed is warm, with its temperature)", NULL},
 };
 
 static lv_img_dsc_t * custom[GIF_SLOT_NUM];  // PSRAM copies of uploaded GIFs

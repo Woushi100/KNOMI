@@ -125,8 +125,6 @@ static void hot_overlay_update(void) {
     if (!hot_label) {
         if (!show) return;
         hot_label = lv_label_create(ui_ScreenMainGif);
-        lv_obj_set_align(hot_label, LV_ALIGN_TOP_MID);
-        lv_obj_set_y(hot_label, 14);
         lv_obj_set_style_text_font(hot_label, &ui_font_InterSemiBold24, LV_PART_MAIN | LV_STATE_DEFAULT);
         lv_obj_set_style_bg_color(hot_label, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
         lv_obj_set_style_bg_opa(hot_label, LV_OPA_60, LV_PART_MAIN | LV_STATE_DEFAULT);
@@ -154,11 +152,14 @@ static void hot_overlay_update(void) {
         lv_obj_set_style_text_color(hot_label, lv_color_hex(target > 0 ? 0xFF8A1E : 0xFFFFFF),
                                     LV_PART_MAIN | LV_STATE_DEFAULT);
     }
+    // nozzle temp sits at the bottom by the hot end; the bed screen keeps it at the top
+    if (bed) lv_obj_align(hot_label, LV_ALIGN_TOP_MID, 0, 14);
+    else lv_obj_align(hot_label, LV_ALIGN_BOTTOM_MID, 0, -10);
     lv_obj_move_foreground(hot_label);
     lv_obj_clear_flag(hot_label, LV_OBJ_FLAG_HIDDEN);
 }
 
-// Heatbreak readout under the hotend GIF ("Hotend hot" screen only).
+// Heatbreak readout at the top of the hotend GIF ("Hotend hot" screen only).
 // Cyan while cool, orange from 45 C, red from 52 C (Zote's chube_heatbreak shuts down at 60 C).
 static lv_obj_t * hb_label = NULL;
 static void heatbreak_overlay_update(void) {
@@ -167,8 +168,7 @@ static void heatbreak_overlay_update(void) {
     if (!hb_label) {
         if (!show) return;
         hb_label = lv_label_create(ui_ScreenMainGif);
-        lv_obj_set_align(hb_label, LV_ALIGN_BOTTOM_MID);
-        lv_obj_set_y(hb_label, -10);
+        lv_obj_align(hb_label, LV_ALIGN_TOP_MID, 0, 14);   // up by the cooling rings
         lv_obj_set_style_text_font(hb_label, &ui_font_InterSemiBold18, LV_PART_MAIN | LV_STATE_DEFAULT);
         lv_obj_set_style_bg_color(hb_label, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
         lv_obj_set_style_bg_opa(hb_label, LV_OPA_60, LV_PART_MAIN | LV_STATE_DEFAULT);

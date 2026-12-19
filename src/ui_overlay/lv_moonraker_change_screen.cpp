@@ -158,12 +158,49 @@ static void hot_overlay_update(void) {
     lv_obj_clear_flag(hot_label, LV_OBJ_FLAG_HIDDEN);
 }
 
+// Heatbreak readout under the hotend GIF ("Hotend hot" screen only).
+// Cyan while cool, orange from 45 C, red from 52 C (Zote's chube_heatbreak shuts down at 60 C).
+static lv_obj_t * hb_label = NULL;
+static void heatbreak_overlay_update(void) {
+    const moonraker_data_t &d = moonraker.data;
+    bool show = lv_screen_state == LV_MOONRAKER_STATE_HOT && d.heatbreak_valid;
+    if (!hb_label) {
+        if (!show) return;
+        hb_label = lv_label_create(ui_ScreenMainGif);
+        lv_obj_set_align(hb_label, LV_ALIGN_BOTTOM_MID);
+        lv_obj_set_y(hb_label, -10);
+        lv_obj_set_style_text_font(hb_label, &ui_font_InterSemiBold18, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_bg_color(hb_label, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_bg_opa(hb_label, LV_OPA_60, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_radius(hb_label, 12, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_pad_hor(hb_label, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_pad_ver(hb_label, 1, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_clear_flag(hb_label, LV_OBJ_FLAG_CLICKABLE);
+    }
+    if (!show) {
+        lv_obj_add_flag(hb_label, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    static int16_t last = INT16_MIN;
+    if (d.heatbreak_actual != last) {
+        last = d.heatbreak_actual;
+        char buf[20];
+        snprintf(buf, sizeof(buf), "HB %d\xe2\x84\x83", d.heatbreak_actual);
+        lv_label_set_text(hb_label, buf);
+        uint32_t col = d.heatbreak_actual >= 52 ? 0xFF3B30 : d.heatbreak_actual >= 45 ? 0xFF8A1E : 0x5CE1E6;
+        lv_obj_set_style_text_color(hb_label, lv_color_hex(col), LV_PART_MAIN | LV_STATE_DEFAULT);
+    }
+    lv_obj_move_foreground(hb_label);
+    lv_obj_clear_flag(hb_label, LV_OBJ_FLAG_HIDDEN);
+}
+
 static void lv_loop_moonraker_change_screen_inner(void);
 
 // screen change according to moonraker status
 void lv_loop_moonraker_change_screen(void) {
     lv_loop_moonraker_change_screen_inner();
     hot_overlay_update();
+    heatbreak_overlay_update();
 }
 
 static void lv_loop_moonraker_change_screen_inner(void) {

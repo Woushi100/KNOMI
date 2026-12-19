@@ -263,8 +263,16 @@ void MOONRAKER::get_progress(void) {
     }
 }
 
+// Klipper [temperature_sensor ...] shown under the hotend temp on the "Hotend hot" screen
+#ifndef KNOMI_HEATBREAK_SENSOR
+#define KNOMI_HEATBREAK_SENSOR "chube_heatbreak"
+#endif
+
 void MOONRAKER::get_knomi_status(void) {
-    String knomi_status = send_request("GET", "/printer/objects/query?gcode_macro%20_KNOMI_STATUS");
+    // The heatbreak sensor rides along in the same request. Klipper answers an
+    // unknown object with an empty entry, so printers without it just show nothing.
+    String knomi_status = send_request("GET", "/printer/objects/query?gcode_macro%20_KNOMI_STATUS"
+                                              "&temperature_sensor%20" KNOMI_HEATBREAK_SENSOR);
     if (!knomi_status.isEmpty()) {
         DynamicJsonDocument json_parse(knomi_status.length() * 2);
         deserializeJson(json_parse, knomi_status);
@@ -279,6 +287,9 @@ void MOONRAKER::get_knomi_status(void) {
         data.cleaning = json_parse["result"]["status"]["gcode_macro _KNOMI_STATUS"]["cleaning"].as<bool>();
         data.filament = json_parse["result"]["status"]["gcode_macro _KNOMI_STATUS"]["filament"].as<bool>();
         data.paused_ext = json_parse["result"]["status"]["gcode_macro _KNOMI_STATUS"]["paused"].as<bool>();
+        JsonVariant hb = json_parse["result"]["status"]["temperature_sensor " KNOMI_HEATBREAK_SENSOR]["temperature"];
+        data.heatbreak_valid = !hb.isNull();
+        if (data.heatbreak_valid) data.heatbreak_actual = int16_t(hb.as<double>() + 0.5f);
 #ifdef MOONRAKER_DEBUG
         Serial.print("homing: ");
         Serial.println(data.homing);

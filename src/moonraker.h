@@ -18,6 +18,8 @@ typedef struct {
     int16_t bed_target;
     int16_t nozzle_actual;
     int16_t nozzle_target;
+    int16_t heatbreak_actual;   // [temperature_sensor chube_heatbreak], when the printer has one
+    bool heatbreak_valid;
     uint8_t progress;
     char file_path[32];
 

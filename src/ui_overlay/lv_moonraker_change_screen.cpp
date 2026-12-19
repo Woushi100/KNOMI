@@ -18,6 +18,8 @@ typedef enum {
     LV_MOONRAKER_STATE_BED_HEATING,
     LV_MOONRAKER_STATE_PRINTING,
     LV_MOONRAKER_STATE_HOT,
+    LV_MOONRAKER_STATE_HOT_WARN,
+    LV_MOONRAKER_STATE_HOT_DANGER,
     LV_MOONRAKER_STATE_BED_HOT,
     LV_SCREEN_STATE_INIT,
     LV_SCREEN_STATE_IDLE,
@@ -119,7 +121,8 @@ static bool bed_hot(void) {
 
 static lv_obj_t * hot_label = NULL;
 static void hot_overlay_update(void) {
-    bool nozzle = lv_screen_state == LV_MOONRAKER_STATE_HOT;
+    bool nozzle = lv_screen_state == LV_MOONRAKER_STATE_HOT || lv_screen_state == LV_MOONRAKER_STATE_HOT_WARN ||
+                  lv_screen_state == LV_MOONRAKER_STATE_HOT_DANGER;
     bool bed = lv_screen_state == LV_MOONRAKER_STATE_BED_HOT;
     bool show = nozzle || bed;
     if (!hot_label) {
@@ -161,10 +164,28 @@ static void hot_overlay_update(void) {
 
 // Heatbreak readout at the top of the hotend GIF ("Hotend hot" screen only).
 // Cyan while cool, orange from 45 C, red from 52 C (Zote's chube_heatbreak shuts down at 60 C).
+// Heatbreak levels: 0 normal, 1 warning, 2 danger. Zote's chube_heatbreak has
+// max_temp 60, so Klipper shuts down above 60 C; danger shows before that.
+#define HB_WARN_ON    45
+#define HB_DANGER_ON  55
+#define HB_HYST        2   // must drop this far below a threshold to step back down
+static int heatbreak_level(void) {
+    static int level = 0;
+    const moonraker_data_t &d = moonraker.data;
+    if (!d.heatbreak_valid) { level = 0; return 0; }
+    int t = d.heatbreak_actual;
+    int want = t >= HB_DANGER_ON ? 2 : t >= HB_WARN_ON ? 1 : 0;
+    if (want > level) level = want;
+    else if (level == 2 && t < HB_DANGER_ON - HB_HYST) level = (t >= HB_WARN_ON ? 1 : 0);
+    else if (level == 1 && t < HB_WARN_ON - HB_HYST) level = 0;
+    return level;
+}
+
 static lv_obj_t * hb_label = NULL;
 static void heatbreak_overlay_update(void) {
     const moonraker_data_t &d = moonraker.data;
-    bool show = lv_screen_state == LV_MOONRAKER_STATE_HOT && d.heatbreak_valid;
+    bool show = (lv_screen_state == LV_MOONRAKER_STATE_HOT || lv_screen_state == LV_MOONRAKER_STATE_HOT_WARN ||
+                 lv_screen_state == LV_MOONRAKER_STATE_HOT_DANGER) && d.heatbreak_valid;
     if (!hb_label) {
         if (!show) return;
         hb_label = lv_label_create(ui_ScreenMainGif);
@@ -187,7 +208,7 @@ static void heatbreak_overlay_update(void) {
         char buf[20];
         snprintf(buf, sizeof(buf), "HB %d\xe2\x84\x83", d.heatbreak_actual);
         lv_label_set_text(hb_label, buf);
-        uint32_t col = d.heatbreak_actual >= 52 ? 0xFF3B30 : d.heatbreak_actual >= 45 ? 0xFF8A1E : 0x5CE1E6;
+        uint32_t col = d.heatbreak_actual >= HB_DANGER_ON ? 0xFF3B30 : d.heatbreak_actual >= HB_WARN_ON ? 0xFF8A1E : 0x5CE1E6;
         lv_obj_set_style_text_color(hb_label, lv_color_hex(col), LV_PART_MAIN | LV_STATE_DEFAULT);
     }
     lv_obj_move_foreground(hb_label);
@@ -262,7 +283,18 @@ static void lv_loop_moonraker_change_screen_inner(void) {
         bool nozzle_on = !knomi_gif_coaster_shows(GIF_SLOT_HOT) && nozzle_hot();
         bool bed_on = !nozzle_on && !knomi_gif_coaster_shows(GIF_SLOT_BED_HOT) && bed_hot();
         if (nozzle_on || bed_on) {
-            if (nozzle_on) lv_goto_busy_screen(ui_ScreenMainGif, LV_MOONRAKER_STATE_HOT, GIF_SLOT_HOT);
+            if (nozzle_on) {
+                // swap the GIF by heatbreak level; fall back if that slot has no GIF
+                int lvl = heatbreak_level();
+                bool has_warn = !knomi_gif_coaster_shows(GIF_SLOT_HOT_WARN);
+                bool has_danger = !knomi_gif_coaster_shows(GIF_SLOT_HOT_DANGER);
+                if (lvl == 2 && has_danger)
+                    lv_goto_busy_screen(ui_ScreenMainGif, LV_MOONRAKER_STATE_HOT_DANGER, GIF_SLOT_HOT_DANGER);
+                else if (lvl >= 1 && has_warn)
+                    lv_goto_busy_screen(ui_ScreenMainGif, LV_MOONRAKER_STATE_HOT_WARN, GIF_SLOT_HOT_WARN);
+                else
+                    lv_goto_busy_screen(ui_ScreenMainGif, LV_MOONRAKER_STATE_HOT, GIF_SLOT_HOT);
+            }
             else lv_goto_busy_screen(ui_ScreenMainGif, LV_MOONRAKER_STATE_BED_HOT, GIF_SLOT_BED_HOT);
             // can last hours (idle_timeout keeps it hot): leave the screen swipeable for the menus
             lv_obj_add_flag(ui_ScreenMainGif, LV_OBJ_FLAG_CLICKABLE);

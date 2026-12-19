@@ -25,6 +25,8 @@ typedef enum {
     GIF_SLOT_PRINTED,
     GIF_SLOT_HOT,       // hotend warm while not printing (custom GIF only)
     GIF_SLOT_BED_HOT,   // bed warm while not printing (custom GIF only)
+    GIF_SLOT_HOT_WARN,  // hotend hot + heatbreak in the warning zone (custom GIF only)
+    GIF_SLOT_HOT_DANGER,// hotend hot + heatbreak near shutdown (custom GIF only)
     GIF_SLOT_NUM,
 } knomi_gif_slot_t;
 
